@@ -1,0 +1,46 @@
+import cookieParser from 'cookie-parser';
+import express from 'express';
+import helmet from 'helmet';
+import mongoose from 'mongoose';
+import morgan from 'morgan';
+import { authRoutes } from './auth/auth.routes.js';
+import { createSessions } from './auth/session.js';
+import { errorHandler, unknownRoute } from './middleware/errorHandler.js';
+import { rateLimiter } from './middleware/rateLimiter.js';
+
+const DEFAULT_LIMITS = { authPerQuarterHour: 20 };
+
+/** Builds the app without opening a port or a database connection, so tests can drive it. */
+export function createApp({ config, limits = DEFAULT_LIMITS, requestLog = true }) {
+  const app = express();
+  const sessions = createSessions(config);
+
+  app.set('trust proxy', config.trustProxy);
+  app.use(
+    helmet({
+      // Only ask browsers to upgrade to HTTPS when the deployment actually serves it.
+      contentSecurityPolicy: {
+        directives: { upgradeInsecureRequests: config.cookieSecure ? [] : null },
+      },
+    }),
+  );
+  if (requestLog) app.use(morgan('tiny'));
+  app.use(express.json({ limit: '20kb' }));
+  app.use(cookieParser());
+
+  app.get('/api/health', (_req, res) => {
+    const connected = mongoose.connection.readyState === mongoose.ConnectionStates.connected;
+    res.status(connected ? 200 : 503).json({ database: connected ? 'up' : 'down' });
+  });
+  app.use(
+    '/api/auth',
+    authRoutes({
+      sessions,
+      limiter: rateLimiter({ windowMinutes: 15, limit: limits.authPerQuarterHour }),
+    }),
+  );
+
+  app.use('/api', unknownRoute);
+  app.use(errorHandler);
+  return app;
+}
