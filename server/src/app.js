@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import helmet from 'helmet';
@@ -11,6 +13,7 @@ import { itemRoutes } from './items/item.routes.js';
 import { errorHandler, unknownRoute } from './middleware/errorHandler.js';
 import { rateLimiter } from './middleware/rateLimiter.js';
 
+const CLIENT_BUILD = fileURLToPath(new URL('../../client/dist', import.meta.url));
 const DEFAULT_LIMITS = { authPerQuarterHour: 20, lookupsPerQuarterHour: 60 };
 
 /** Builds the app without opening a port or a database connection, so tests can drive it. */
@@ -19,6 +22,7 @@ export function createApp({
   limits = DEFAULT_LIMITS,
   requestLog = true,
   certificateReader = readCertificate,
+  clientDir = CLIENT_BUILD,
 }) {
   const app = express();
   const sessions = createSessions(config);
@@ -62,6 +66,17 @@ export function createApp({
   );
 
   app.use('/api', unknownRoute);
+  if (existsSync(clientDir)) serveClient(app, clientDir);
   app.use(errorHandler);
   return app;
+}
+
+/** Serves the built React app, if there is one. In development Vite does this instead. */
+function serveClient(app, clientDir) {
+  // Vite puts a content hash in these names, so a changed file always gets a new URL.
+  app.use('/assets', express.static(`${clientDir}/assets`, { immutable: true, maxAge: '1y' }));
+  app.use('/assets', unknownRoute);
+  app.use(express.static(clientDir));
+  // Any other page address belongs to the client-side router.
+  app.get('/{*path}', (_req, res) => res.sendFile('index.html', { root: clientDir }));
 }

@@ -1,6 +1,9 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
 import { testApp, useDatabase } from './helpers.js';
@@ -32,6 +35,26 @@ describe('API basics', () => {
       .post('/api/auth/login')
       .send({ email: 'a'.repeat(30_000) })
       .expect(413);
+  });
+});
+
+describe('serving the client', () => {
+  const clientDir = mkdtempSync(join(tmpdir(), 'lapse-client-'));
+  mkdirSync(join(clientDir, 'assets'));
+  writeFileSync(join(clientDir, 'index.html'), '<title>Lapse</title>');
+  writeFileSync(join(clientDir, 'assets/app-abc.js'), 'run()');
+  afterAll(() => rmSync(clientDir, { recursive: true }));
+  const site = testApp({ clientDir });
+
+  it('answers page addresses with the app, so a deep link survives a refresh', async () => {
+    const res = await request(site).get('/items/123/edit').expect(200);
+    expect(res.text).toContain('<title>Lapse</title>');
+  });
+
+  it('caches hashed assets, and does not pass off the page as a missing one', async () => {
+    const res = await request(site).get('/assets/app-abc.js').expect(200);
+    expect(res.headers['cache-control']).toContain('immutable');
+    await request(site).get('/assets/app-old.js').expect(404);
   });
 });
 

@@ -60,6 +60,8 @@ function ItemForm({ initial, submitLabel, cancelTo, save }) {
   const [values, setValues] = useState(() =>
     Object.fromEntries(Object.keys(BLANK).map((name) => [name, initial[name]])),
   );
+  // Built on the current state, because a certificate check can finish while the user is typing.
+  const setValue = (name, value) => setValues((current) => ({ ...current, [name]: value }));
   const isCertificate = values.type === 'certificate';
 
   const { submit, busy, error } = useSubmit(async () => {
@@ -76,7 +78,7 @@ function ItemForm({ initial, submitLabel, cancelTo, save }) {
     name,
     error,
     value: values[name],
-    onChange: (event) => setValues({ ...values, [name]: event.target.value }),
+    onChange: (event) => setValue(name, event.target.value),
   });
 
   return (
@@ -109,7 +111,7 @@ function ItemForm({ initial, submitLabel, cancelTo, save }) {
           />
           <CertificateCheck
             hostname={values.hostname}
-            onUseDate={(expiresOn) => setValues((current) => ({ ...current, expiresOn }))}
+            onUseDate={(expiresOn) => setValue('expiresOn', expiresOn)}
           />
         </>
       )}
