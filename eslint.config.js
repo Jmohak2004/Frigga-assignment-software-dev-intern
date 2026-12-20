@@ -23,5 +23,10 @@ export default [
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules,
   },
+  {
+    // Callbacks passed to page.evaluate run in the browser.
+    files: ['e2e/**/*.js'],
+    languageOptions: { globals: globals.browser },
+  },
   prettier,
 ];
