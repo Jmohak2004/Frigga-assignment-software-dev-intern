@@ -13,7 +13,7 @@ export const config = {
   trustProxy: 0,
 };
 
-const NO_LIMITS = { authPerQuarterHour: 10_000 };
+const NO_LIMITS = { authPerQuarterHour: 10_000, lookupsPerQuarterHour: 10_000 };
 
 export function testApp(overrides = {}) {
   return createApp({ config, limits: NO_LIMITS, requestLog: false, ...overrides });

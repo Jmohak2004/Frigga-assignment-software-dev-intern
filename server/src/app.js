@@ -5,14 +5,21 @@ import mongoose from 'mongoose';
 import morgan from 'morgan';
 import { authRoutes } from './auth/auth.routes.js';
 import { createSessions } from './auth/session.js';
+import { certificateRoutes } from './certificates/certificate.routes.js';
+import { readCertificate } from './certificates/certificate.service.js';
 import { itemRoutes } from './items/item.routes.js';
 import { errorHandler, unknownRoute } from './middleware/errorHandler.js';
 import { rateLimiter } from './middleware/rateLimiter.js';
 
-const DEFAULT_LIMITS = { authPerQuarterHour: 20 };
+const DEFAULT_LIMITS = { authPerQuarterHour: 20, lookupsPerQuarterHour: 60 };
 
 /** Builds the app without opening a port or a database connection, so tests can drive it. */
-export function createApp({ config, limits = DEFAULT_LIMITS, requestLog = true }) {
+export function createApp({
+  config,
+  limits = DEFAULT_LIMITS,
+  requestLog = true,
+  certificateReader = readCertificate,
+}) {
   const app = express();
   const sessions = createSessions(config);
 
@@ -41,6 +48,18 @@ export function createApp({ config, limits = DEFAULT_LIMITS, requestLog = true }
     }),
   );
   app.use('/api/items', sessions.requireUser, itemRoutes());
+  app.use(
+    '/api/certificates',
+    sessions.requireUser,
+    certificateRoutes({
+      readCertificate: certificateReader,
+      limiter: rateLimiter({
+        windowMinutes: 15,
+        limit: limits.lookupsPerQuarterHour,
+        keyGenerator: (req) => req.user.id,
+      }),
+    }),
+  );
 
   app.use('/api', unknownRoute);
   app.use(errorHandler);
