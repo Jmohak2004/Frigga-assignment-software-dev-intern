@@ -1,0 +1,175 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from '../src/App.jsx';
+import { AuthProvider } from '../src/auth/AuthContext.jsx';
+
+const signedIn = { 'GET /auth/me': { user: { id: 'u1', name: 'Asha' } } };
+const item = {
+  id: 'i1',
+  version: 3,
+  name: 'api.example.com TLS',
+  type: 'certificate',
+  environment: 'production',
+  hostname: 'api.example.com',
+  owner: 'Platform',
+  notes: '',
+  expiresOn: '2027-03-01',
+  noticeDays: 30,
+  renewBy: '2027-01-30',
+  daysLeft: 12,
+  status: 'due',
+  renewals: [],
+};
+const listOf = (items) => ({
+  items,
+  counts: { all: items.length, expired: 0, due: items.length, ok: 0 },
+  page: 1,
+  pageCount: 1,
+});
+const failure = (status, message, fields) => ({ status, body: { error: { message, fields } } });
+
+/** Renders the whole app against a fake API: a map of "METHOD /path" to a body or a failure. */
+function open(path, routes) {
+  const fetch = vi.fn(async (url, { method }) => {
+    const reply = routes[`${method} ${url.replace('/api', '')}`];
+    if (!reply) throw new Error(`Unexpected request: ${method} ${url}`);
+    const { status = 200, body = reply } = reply.status >= 400 ? reply : {};
+    return new Response(JSON.stringify(body), { status });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  return {
+    user: userEvent.setup(),
+    sent: (method) =>
+      fetch.mock.calls.filter(([, o]) => o.method === method).map(([, o]) => JSON.parse(o.body)),
+    urls: () => fetch.mock.calls.map(([url]) => url),
+  };
+}
+
+describe('signing in', () => {
+  it('returns the user to the page they asked for', async () => {
+    const { user } = open('/items/i1', {
+      'GET /auth/me': failure(401, 'Sign in to continue.'),
+      'POST /auth/login': { user: { id: 'u1', name: 'Asha' } },
+      'GET /items/i1': { item },
+    });
+    await user.type(await screen.findByLabelText('Email'), 'asha@example.com');
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('heading', { name: item.name })).toBeVisible();
+  });
+
+  it('attaches server errors to their fields', async () => {
+    const { user } = open('/register', {
+      'GET /auth/me': failure(401, 'Sign in to continue.'),
+      'POST /auth/register': failure(400, 'Some fields need attention.', {
+        password: 'Use at least 10 characters.',
+      }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Create account' }));
+    await waitFor(() => expect(screen.getByLabelText('Password')).toBeInvalid());
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription(
+      /Use at least 10 characters\.$/,
+    );
+  });
+
+  it('shows the sign-in page when the session expires mid-use', async () => {
+    open('/', { ...signedIn, 'GET /items?': failure(401, 'Sign in to continue.') });
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeVisible();
+  });
+});
+
+describe('the list', () => {
+  it('shows items, and requests the chosen status', async () => {
+    const { user, urls } = open('/', {
+      ...signedIn,
+      'GET /items?': listOf([item]),
+      'GET /items?status=expired': listOf([]),
+    });
+    expect(await screen.findByText('12 days left')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /Expired/ }));
+    expect(await screen.findByText('Nothing matches these filters.')).toBeVisible();
+    expect(urls()).toContain('/api/items?status=expired');
+  });
+
+  it('offers a retry when loading fails', async () => {
+    const routes = { ...signedIn, 'GET /items?': failure(503, 'The database is unavailable.') };
+    const { user } = open('/', routes);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The database is unavailable.');
+    routes['GET /items?'] = listOf([item]);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(item.name)).toBeVisible();
+  });
+});
+
+describe('an item', () => {
+  const lookup = (certificate) => ({
+    certificate: { hostname: item.hostname, issuer: 'Test CA', trusted: true, ...certificate },
+  });
+
+  it('uses a newer live certificate to fill in the renewal', async () => {
+    const { user, sent } = open('/items/i1', {
+      ...signedIn,
+      'GET /items/i1': { item },
+      'POST /certificates/lookups': lookup({ expiresOn: '2027-06-01' }),
+      'POST /items/i1/renewals': { item },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Check live certificate' }));
+    expect(await screen.findByText(/looks renewed/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Use this date' }));
+    await user.click(screen.getByRole('button', { name: 'Record renewal' }));
+    await waitFor(() =>
+      expect(sent('POST')).toContainEqual({ version: 3, newExpiresOn: '2027-06-01', note: '' }),
+    );
+  });
+
+  it('warns when the live certificate is older than the record', async () => {
+    const { user } = open('/items/i1', {
+      ...signedIn,
+      'GET /items/i1': { item },
+      'POST /certificates/lookups': lookup({ expiresOn: '2027-01-01' }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Check live certificate' }));
+    expect(await screen.findByText(/may not be deployed/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Use this date' })).not.toBeInTheDocument();
+  });
+
+  it('offers a reload when someone else changed the item first', async () => {
+    const { user } = open('/items/i1', {
+      ...signedIn,
+      'GET /items/i1': { item },
+      'POST /items/i1/renewals': failure(409, 'This item has changed since you opened it.'),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Record renewal' }));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByRole('button', { name: 'Reload' })).toBeVisible();
+  });
+});
+
+describe('the item form', () => {
+  it('sends the version it was opened with, and drops a hostname that no longer applies', async () => {
+    const { user, sent } = open('/items/i1/edit', {
+      ...signedIn,
+      'GET /items/i1': { item },
+      'PUT /items/i1': { item },
+    });
+    await user.selectOptions(await screen.findByLabelText('Type'), 'domain');
+    await user.clear(screen.getByLabelText('Notice period (days)'));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(sent('PUT')).toHaveLength(1));
+    expect(sent('PUT')[0]).toMatchObject({
+      version: 3,
+      type: 'domain',
+      hostname: '',
+      noticeDays: null,
+    });
+  });
+});
