@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, inject } from 'vitest';
 import { createApp } from '../src/app.js';
+import { User } from '../src/auth/user.model.js';
 
 export const config = {
   jwtSecret: 'test-secret-that-is-at-least-32-characters',
@@ -32,12 +34,12 @@ export function useDatabase() {
   });
 }
 
-/** Returns a client that keeps the cookies of a newly registered user. */
+/**
+ * Returns a client signed in as a new user. It writes the user and session directly, because
+ * hashing a password for every test is slow by design. auth.test.js covers the real sign-in.
+ */
 export async function signedInAgent(app, email = 'asha@example.com') {
-  const agent = request.agent(app);
-  await agent
-    .post('/api/auth/register')
-    .send({ name: 'Asha', email, password: 'correct horse battery' })
-    .expect(201);
-  return agent;
+  const user = await User.create({ name: 'Asha', email, passwordHash: 'unused' });
+  const token = jwt.sign({}, config.jwtSecret, { subject: user.id });
+  return request.agent(app).set('Cookie', `lapse_session=${token}`);
 }

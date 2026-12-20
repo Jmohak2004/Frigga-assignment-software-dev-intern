@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import morgan from 'morgan';
 import { authRoutes } from './auth/auth.routes.js';
 import { createSessions } from './auth/session.js';
+import { itemRoutes } from './items/item.routes.js';
 import { errorHandler, unknownRoute } from './middleware/errorHandler.js';
 import { rateLimiter } from './middleware/rateLimiter.js';
 
@@ -39,6 +40,7 @@ export function createApp({ config, limits = DEFAULT_LIMITS, requestLog = true }
       limiter: rateLimiter({ windowMinutes: 15, limit: limits.authPerQuarterHour }),
     }),
   );
+  app.use('/api/items', sessions.requireUser, itemRoutes());
 
   app.use('/api', unknownRoute);
   app.use(errorHandler);
