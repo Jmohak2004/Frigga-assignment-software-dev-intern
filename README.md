@@ -137,8 +137,9 @@ year. It also means a renewal changes one document, so no transaction is needed.
 **The certificate check is treated as an attack surface.** It makes the server connect to a hostname
 a user typed, which could be used to probe a private network. So IP addresses are refused, every
 address the name resolves to must be public, the connection goes to the exact address that was
-checked, the port is always 443, and lookups are rate limited per user. Expired certificates are
-accepted on purpose, because those are the ones worth reporting.
+checked, the port is always 443, and lookups are rate limited per user. One 5-second budget covers
+the DNS lookup and the connection, so a slow nameserver cannot hold a request open. Expired
+certificates are accepted on purpose, because those are the ones worth reporting.
 
 **Sessions are JWTs in an `httpOnly`, `SameSite=Lax` cookie.** Page scripts cannot read them, and
 other sites cannot send them with state-changing requests.
@@ -189,8 +190,15 @@ Before the first `npm run test:e2e`, run `npx playwright install chromium-headle
 
 - **API tests** run against a real MongoDB, not mocks. They cover validation, access between users,
   simultaneous sign-ups and renewals, forged sessions and rate limits.
-- **Certificate tests** start real TLS servers with valid, expired and unresponsive behaviour.
-- **Component tests** render the whole React app against a fake API to cover error and retry paths.
+- **Certificate tests** start real TLS servers: valid, expired, unresponsive, unreachable on the
+  first address, and issued by several organisations. DNS that hangs or fails is simulated.
+- **Component tests** render the whole React app against a fake API to cover error and retry
+  paths, pagination and double submits.
+
+To check that the tests can actually fail, I broke key rules on purpose: dropping the version from
+the update query, the user from the item query, the boundary of _due_, the private-address check, and
+the pagination controls. A test failed every time.
+
 - **Browser tests** run the production build at desktop and phone sizes through the full life of an
   item, a conflict between two tabs, sign-in redirects and layout overflow.
 
@@ -205,19 +213,34 @@ Before the first `npm run test:e2e`, run `npx playwright install chromium-headle
 - **"Today" is the UTC date.** Near midnight, status can change a few hours before or after the local
   date does.
 - **Certificate checks run on request only**, on port 443, and not for hosts on private networks.
+- **Accepted risks in the certificate check**, from the Code0 review below. Its answers differ for
+  a name that resolves to a private address and for one that does not exist, so a signed-in user
+  could learn which internal names the server's DNS knows. Its errors also differ for a closed and a
+  filtered port 443 on public hosts. Both are low risk behind sign-in and a rate limit of 60 per 15
+  minutes. In a cloud network with IPv6, an internal host with a public IPv6 address would pass the
+  address check: a deployment there should also block outbound traffic to its own ranges.
 - **Rate limits are kept in memory**, so each server process counts separately.
 - **Search scans the user's own items** rather than using a text index. This suits hundreds of items,
   not hundreds of thousands.
 
 ## AI development experience
 
-<!--
-  Before submitting, replace this section with your own account of using Code0 (CodeZero).
-  Write down only what you actually did.
--->
+I used [Code0 (CodeZero)](https://marketplace.visualstudio.com/items?itemName=frigga.code0) in VS
+Code with Claude Code as its provider. It indexes the repository first, so I used it where that
+context pays off: tracing a flow across files, finding untested code and reviewing one module in
+depth. I did not accept its output as given. Every claim it made about the code was checked
+against the code, and every change it made was run and tested before it was committed.
 
-_To be completed._
+| #   | Task                                                            | How Code0 helped                                                                                                                                                                                | What I verified myself                                                                                                                                                                                                                                | Outcome                                                                                                                                                                                                                              |
+| --- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | **Understanding:** trace a renewal end to end                   | Followed the request from the React form through the route, validation and service to the atomic `findOneAndUpdate`, and explained why only the version filter, not the earlier check, decides. | Its file and line references match the code. The concurrency test (three identical renewals give `201, 409, 409` and one history entry) and the two-tab browser test both pass.                                                                       | Confirmed the design. It also pointed out that the client's double-submit guard depended on React re-rendering in time, which led to task 4.                                                                                         |
+| 2   | **Testing:** cover untested interface code                      | Given the two untested areas (pagination and the failed-lookup message), it read the components and the existing tests, then wrote 8 tests in the same style.                                   | Its summary said 9 tests; the diff has 8. It had not checked that the tests can fail, so I broke the code five ways (page kept after a filter change, Previous and Next always enabled, controls always shown, generic error shown). Each was caught. | [Committed](client/test/app.test.jsx) after review. Component tests went from 14 to 22.                                                                                                                                              |
+| 3   | **Debugging and security:** review `server/src/certificates`    | Ran a security reviewer and a bug hunter on the module, then reproduced their findings with scripts. It reported 4 bugs and 3 risks, and listed what it checked and found sound.                | I reproduced all four bugs before changing anything. After the fix I ran it against real hosts and found that my first version made DNS fail when several checks ran at once, so I allowed one retry inside the time budget.                          | Fixed: DNS had no time limit, only the first address was tried, a multi-organisation issuer came back as a list, and every DNS error said "not found". The three risks are documented under [Known limitations](#known-limitations). |
+| 4   | **Refactoring:** make the submit guard independent of rendering | Suggested keeping the in-flight flag in a ref (from task 1).                                                                                                                                    | A double-click test passes with the ref. It also passes without it, because React disables the button in time, so this is a safeguard rather than a fix for an observed bug.                                                                          | [`useSubmit`](client/src/lib/useSubmit.js) now ignores a second submit at once. The server's version check remains the real guarantee.                                                                                               |
 
-| Task | How Code0 helped | What I verified myself | Outcome |
-| ---- | ---------------- | ---------------------- | ------- |
-|      |                  |                        |         |
+**What worked well:** the review in task 3 was the most useful. It reproduced each finding
+instead of only describing it, and said plainly which one it had reasoned about but not run.
+
+**Where it needed checking:** it miscounted its own tests, it did not run mutation checks unless
+asked, and a fix that looked right in isolation broke under concurrent use. Tests and running the
+real thing caught all three.
