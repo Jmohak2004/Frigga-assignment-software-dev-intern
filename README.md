@@ -12,7 +12,7 @@ spreadsheet says everything is fine.
 ![A 90-second walkthrough: sign in, filter, check a live certificate, renew, resolve a conflict between two tabs, and validation](docs/demo/lapse-demo.gif)
 
 **Demo video:** [screen recording on Google Drive](https://drive.google.com/file/d/16yQLxS7BGO0_NW14Oi_uo1_wAUJ9EKHN/view?usp=sharing).
-The animation above is a shorter captioned walkthrough of the same app, also available
+The animation above is a captioned walkthrough of the same app, also available
 [as MP4](docs/demo/lapse-demo.mp4).
 
 ## Try it in one minute
