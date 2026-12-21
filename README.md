@@ -9,7 +9,9 @@ spreadsheet nobody opens. The failure is always the same: an outage on a day nob
 one. There is also a subtler version, where the certificate was renewed but never deployed, and the
 spreadsheet says everything is fine.
 
-![The renewals list, soonest expiry first](docs/screenshots/renewals.png)
+![A 90-second walkthrough: sign in, filter, check a live certificate, renew, resolve a conflict between two tabs, and validation](docs/demo/lapse-demo.gif)
+
+A 90-second walkthrough of the real app, recorded with Playwright. [Watch it as MP4](docs/demo/lapse-demo.mp4).
 
 ## Try it in one minute
 
