@@ -1,5 +1,7 @@
 # Lapse
 
+[![CI](https://github.com/Jmohak2004/Frigga-assignment-software-dev-intern/actions/workflows/ci.yml/badge.svg)](https://github.com/Jmohak2004/Frigga-assignment-software-dev-intern/actions/workflows/ci.yml)
+
 Lapse tracks the things that quietly expire and take production down with them: TLS certificates,
 domains, API keys and licences. It shows what needs renewing first, keeps a history of every
 renewal, and can check the certificate a host is actually serving.
@@ -9,16 +11,31 @@ spreadsheet nobody opens. The failure is always the same: an outage on a day nob
 one. There is also a subtler version, where the certificate was renewed but never deployed, and the
 spreadsheet says everything is fine.
 
-![A 90-second walkthrough: sign in, filter, check a live certificate, renew, resolve a conflict between two tabs, and validation](docs/demo/lapse-demo.gif)
+![A walkthrough: sign in, filter, check a live certificate, renew, resolve a conflict between two tabs, and validation](docs/demo/lapse-demo.gif)
 
 **Demo video:** [screen recording on Google Drive](https://drive.google.com/file/d/16yQLxS7BGO0_NW14Oi_uo1_wAUJ9EKHN/view?usp=sharing).
 The animation above is a captioned walkthrough of the same app, also available
 [as MP4](docs/demo/lapse-demo.mp4).
 
+## Contents
+
+- [Try it in one minute](#try-it-in-one-minute)
+- [Features](#features) and [user workflows](#user-workflows)
+- [Screenshots](#screenshots)
+- [Technologies](#technologies)
+- [Architecture](#architecture), [API](#api) and [design decisions](#design-decisions)
+- [Setup with your own MongoDB](#setup-with-your-own-mongodb) and [commands](#commands)
+- [Testing](#testing)
+- [Troubleshooting](#troubleshooting)
+- [Known limitations](#known-limitations)
+- [AI development experience](#ai-development-experience)
+- [Assignment checklist](#assignment-checklist)
+
 ## Try it in one minute
 
-You need Node.js 20.19 or later. You do not need MongoDB: the demo starts a temporary one, which is
-downloaded on the first run.
+You need **Node.js 20.19 or later** (check with `node -v`), npm 10 or later, which comes with
+Node.js, and Git. You do not need MongoDB: the demo starts a temporary one, and downloads it (about
+100 MB) the first time. This works on macOS, Linux and Windows.
 
 ```bash
 git clone https://github.com/Jmohak2004/Frigga-assignment-software-dev-intern.git
@@ -27,8 +44,16 @@ npm install
 npm run demo
 ```
 
-Open <http://localhost:4000> and sign in with `demo@example.com` / `demo-password`. Open
-**Expired certificate example** and press **Check live certificate** to see the app catch a bad one.
+The first run takes a minute or two. It is ready when the terminal shows:
+
+```text
+Lapse is listening on http://localhost:4000
+Sign in with demo@example.com / demo-password
+```
+
+Open <http://localhost:4000> and sign in with `demo@example.com` / `demo-password`. There are seven
+sample items in every status. Open **Expired certificate example** and press **Check live
+certificate** to see the app catch a bad one. Press Ctrl+C to stop. Demo data is not kept.
 
 ## Features
 
@@ -43,6 +68,25 @@ Open <http://localhost:4000> and sign in with `demo@example.com` / `demo-passwor
 - **Safe with two tabs or a double click.** A stale form cannot overwrite newer data.
 - Works on phones, with a keyboard, and in dark mode.
 
+## User workflows
+
+1. **Sign up and sign in.** Create an account; the session lasts 7 days. Visiting a page while
+   signed out leads to sign-in, then back to that page.
+2. **Add an item.** Enter its name, type, environment, expiry date and notice period. For a
+   certificate, enter the hostname and press **Check live certificate** to read the expiry date
+   from the server instead of typing it. Mistakes are shown next to each field.
+3. **See what needs attention.** The list puts the soonest expiry first. The counts at the top
+   show how many items are expired, due or OK, and clicking one filters the list.
+4. **Renew.** Open an item, enter the new expiry date (or check the live certificate and press
+   **Use this date**) and press **Record renewal**. The status updates and the renewal joins the
+   history.
+5. **Correct or remove.** **Edit** changes any field; **Delete** asks for confirmation first.
+
+## Screenshots
+
+<p>
+  <img src="docs/screenshots/renewals.png" alt="The renewals list" width="820" />
+</p>
 <p>
   <img src="docs/screenshots/item.png" alt="An item with a live certificate check" width="560" />
   <img src="docs/screenshots/renewals-phone-dark.png" alt="The list on a phone, dark mode" width="240" />
@@ -85,7 +129,10 @@ client/
     auth/  items/   one folder per feature
     components/     shared interface pieces
     lib/            API client and data hooks
+  test/             component tests
 e2e/                browser tests
+docs/               screenshots and demo recordings
+.github/workflows/  continuous integration
 ```
 
 Routes validate input and shape responses. Services hold the rules and know nothing about HTTP
@@ -148,23 +195,27 @@ certificates are accepted on purpose, because those are the ones worth reporting
 **Sessions are JWTs in an `httpOnly`, `SameSite=Lax` cookie.** Page scripts cannot read them, and
 other sites cannot send them with state-changing requests.
 
-## Setup
+## Setup with your own MongoDB
 
-For development with data that persists, you need MongoDB. Use your own, or start one with Docker:
+Use this for development, or to keep your data. It needs a MongoDB server: MongoDB 7 or 8 installed
+locally, a free [MongoDB Atlas](https://www.mongodb.com/atlas) cluster, or Docker.
+
+**1. Start MongoDB.** With Docker this needs no installation:
 
 ```bash
 docker compose up -d
 ```
 
-Then configure the server:
+**2. Install and configure.**
 
 ```bash
 npm install
-cp server/.env.example server/.env
+cp server/.env.example server/.env        # Windows: copy server\.env.example server\.env
 node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 ```
 
-Paste the generated value after `JWT_SECRET=` in `server/.env`.
+Open `server/.env` and paste the generated value after `JWT_SECRET=`. If you are not using the
+Docker database, also change `MONGODB_URI`, for example to your Atlas connection string.
 
 | Variable        | Default  | Meaning                                             |
 | --------------- | -------- | --------------------------------------------------- |
@@ -177,7 +228,17 @@ Paste the generated value after `JWT_SECRET=` in `server/.env`.
 
 The server refuses to start, and says why, if any of these are invalid.
 
-## Running
+**3. Run it.**
+
+```bash
+npm run dev
+```
+
+Open <http://localhost:5173> and create an account. This database starts empty: the demo account
+exists only in `npm run demo`. For a production build instead, run `npm run build` and then
+`npm start`, and open <http://localhost:4000>.
+
+### Commands
 
 | Command                          | What it does                                                    |
 | -------------------------------- | --------------------------------------------------------------- |
@@ -188,7 +249,8 @@ The server refuses to start, and says why, if any of these are invalid.
 | `npm run test:e2e`               | Browser tests                                                   |
 | `npm run lint`                   | ESLint and Prettier                                             |
 
-Before the first `npm run test:e2e`, run `npx playwright install chromium-headless-shell`.
+`npm run dev`, `npm start` and `npm test` need nothing else running except, for the first two,
+MongoDB. Before the first `npm run test:e2e`, run `npx playwright install chromium-headless-shell`.
 
 ## Testing
 
@@ -198,13 +260,32 @@ Before the first `npm run test:e2e`, run `npx playwright install chromium-headle
   first address, and issued by several organisations. DNS that hangs or fails is simulated.
 - **Component tests** render the whole React app against a fake API to cover error and retry
   paths, pagination and double submits.
+- **Browser tests** run the production build at desktop and phone sizes through the full life of an
+  item, a conflict between two tabs, sign-in redirects and layout overflow.
+
+| Suite                 | Tests | Command            |
+| --------------------- | ----: | ------------------ |
+| API and unit (Vitest) |    87 | `npm test`         |
+| Components (Vitest)   |    23 | `npm test`         |
+| Browser (Playwright)  |    10 | `npm run test:e2e` |
+
+All of them run in [GitHub Actions](.github/workflows/ci.yml) on every push, along with lint and
+the production build.
 
 To check that the tests can actually fail, I broke key rules on purpose: dropping the version from
 the update query, the user from the item query, the boundary of _due_, the private-address check, and
 the pagination controls. A test failed every time.
 
-- **Browser tests** run the production build at desktop and phone sizes through the full life of an
-  item, a conflict between two tabs, sign-in redirects and layout overflow.
+## Troubleshooting
+
+| Problem                                                 | Fix                                                                                                             |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `EADDRINUSE` or port 4000 in use                        | Use another port: `PORT=4001 npm run demo` (Windows PowerShell: `$env:PORT=4001; npm run demo`).                |
+| The demo cannot download MongoDB                        | A proxy or firewall is blocking it. Follow [Setup with your own MongoDB](#setup-with-your-own-mongodb) instead. |
+| `Invalid configuration` on start                        | `server/.env` is missing or a value is wrong. The message names the variable.                                   |
+| `connect ECONNREFUSED 127.0.0.1:27017`                  | MongoDB is not running. Start it, for example with `docker compose up -d`.                                      |
+| **Check live certificate** says it timed out            | The server needs outbound access to port 443 on the internet. Some networks block it.                           |
+| npm warns `EBADENGINE`, or Vite or Vitest fail to start | Upgrade Node.js to 20.19 or later.                                                                              |
 
 ## Known limitations
 
@@ -248,3 +329,21 @@ instead of only describing it, and said plainly which one it had reasoned about 
 **Where it needed checking:** it miscounted its own tests, it did not run mutation checks unless
 asked, and a fix that looked right in isolation broke under concurrent use. Tests and running the
 real thing caught all three.
+
+## Assignment checklist
+
+| Requirement                               | Where                                                                                                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A practical problem                       | [Introduction](#lapse)                                                                                                                           |
+| Core features and user workflows          | [Features](#features), [User workflows](#user-workflows)                                                                                         |
+| React frontend                            | [`client/`](client/src)                                                                                                                          |
+| Node.js and Express API                   | [`server/`](server/src), [API](#api)                                                                                                             |
+| MongoDB storage                           | [Item model](server/src/items/item.model.js), [User model](server/src/auth/user.model.js)                                                        |
+| Validation and error handling             | [Schemas](server/src/items/item.schemas.js), [error handler](server/src/middleware/errorHandler.js), [error format](#api)                        |
+| Structured, maintainable code             | [Architecture](#architecture), [design decisions](#design-decisions)                                                                             |
+| Testing major workflows and API responses | [Testing](#testing), [CI](.github/workflows/ci.yml)                                                                                              |
+| Bugs found and fixed                      | [AI development experience](#ai-development-experience), task 3                                                                                  |
+| Known limitations                         | [Known limitations](#known-limitations)                                                                                                          |
+| Setup, installation and running           | [Try it in one minute](#try-it-in-one-minute), [Setup](#setup-with-your-own-mongodb), [Commands](#commands), [Troubleshooting](#troubleshooting) |
+| Screenshots and demonstration             | [Screenshots](#screenshots), [demo video](https://drive.google.com/file/d/16yQLxS7BGO0_NW14Oi_uo1_wAUJ9EKHN/view?usp=sharing)                    |
+| Code0 use, with 3–5 specific tasks        | [AI development experience](#ai-development-experience)                                                                                          |
