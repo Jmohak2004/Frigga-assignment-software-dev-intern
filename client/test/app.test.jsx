@@ -31,11 +31,15 @@ const listOf = (items, more) => ({
 });
 const failure = (status, message, fields) => ({ status, body: { error: { message, fields } } });
 
-/** Renders the whole app against a fake API: a map of "METHOD /path" to a body or a failure. */
+/**
+ * Renders the whole app against a fake API: a map of "METHOD /path" to a body, a failure, or a
+ * function that returns the response.
+ */
 function open(path, routes) {
   const fetch = vi.fn(async (url, { method }) => {
     const reply = routes[`${method} ${url.replace('/api', '')}`];
     if (!reply) throw new Error(`Unexpected request: ${method} ${url}`);
+    if (typeof reply === 'function') return reply();
     const { status = 200, body = reply } = reply.status >= 400 ? reply : {};
     return new Response(JSON.stringify(body), { status });
   });
@@ -195,6 +199,18 @@ describe('an item', () => {
     await waitFor(() =>
       expect(sent('POST')).toContainEqual({ version: 3, newExpiresOn: '2027-06-01', note: '' }),
     );
+  });
+
+  it('sends a double-clicked renewal once', async () => {
+    const { user, sent } = open('/items/i1', {
+      ...signedIn,
+      'GET /items/i1': { item },
+      // Still waiting for the server when the second click arrives.
+      'POST /items/i1/renewals': () => new Promise(() => {}),
+    });
+    await user.type(await screen.findByLabelText('New expiry date'), '2027-06-01');
+    await user.dblClick(screen.getByRole('button', { name: 'Record renewal' }));
+    await waitFor(() => expect(sent('POST')).toHaveLength(1));
   });
 
   it('warns when the live certificate is older than the record', async () => {
