@@ -20,14 +20,12 @@ async function listen(server) {
   };
 }
 
-async function tlsServer(notAfterDate) {
-  const pems = await generate(
-    [
-      { name: 'commonName', value: 'shop.example.com' },
-      { name: 'organizationName', value: 'Test CA' },
-    ],
-    { notBeforeDate: new Date('2020-01-01'), notAfterDate, keySize: 2048 },
-  );
+async function tlsServer(notAfterDate, issuer = [{ name: 'organizationName', value: 'Test CA' }]) {
+  const pems = await generate([{ name: 'commonName', value: 'shop.example.com' }, ...issuer], {
+    notBeforeDate: new Date('2020-01-01'),
+    notAfterDate,
+    keySize: 2048,
+  });
   const server = tls.createServer({ key: pems.private, cert: pems.cert });
   server.on('tlsClientError', () => {});
   return listen(server);
@@ -77,6 +75,43 @@ describe('readCertificate', () => {
     expect(result).toMatchObject({ expiresOn: '2021-01-01', trusted: false });
   });
 
+  it('lists every organisation named in the issuer', async () => {
+    const network = await tlsServer(new Date('2031-01-01'), [
+      { name: 'organizationName', value: 'Test CA' },
+      { name: 'organizationName', value: 'Second Org' },
+    ]);
+    const result = await readCertificate('shop.example.com', network);
+    expect(result.issuer).toBe('Test CA, Second Org');
+  });
+
+  it('tries the next address when the first cannot be reached', async () => {
+    const network = await tlsServer(new Date('2031-01-01'));
+    const resolve = async () => ['::1', '127.0.0.1'];
+    const result = await readCertificate('shop.example.com', { ...network, resolve });
+    expect(result.expiresOn).toBe('2031-01-01');
+  });
+
+  it('gives up on a DNS server that never answers', async () => {
+    const resolve = () => new Promise(() => {});
+    const started = Date.now();
+    await expect(
+      readCertificate('slow.example.com', { resolve, timeoutMs: 100 }),
+    ).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/in time/) });
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('only says a name does not exist when DNS said so', async () => {
+    const failWith = (code) => async () => {
+      throw Object.assign(new Error(code), { code });
+    };
+    await expect(
+      readCertificate('gone.example.com', { resolve: failWith('ENOTFOUND') }),
+    ).rejects.toThrow('could not be found in DNS');
+    await expect(
+      readCertificate('flaky.example.com', { resolve: failWith('EAI_AGAIN') }),
+    ).rejects.toThrow('Try again in a moment');
+  });
+
   it('refuses a name if any of its addresses is private', async () => {
     const resolve = async () => ['8.8.8.8', '169.254.169.254'];
     await expect(readCertificate('sneaky.example.com', { resolve })).rejects.toMatchObject({
@@ -87,7 +122,7 @@ describe('readCertificate', () => {
 
   it('explains DNS failures, refused connections and silent servers', async () => {
     const resolve = async () => {
-      throw new Error('ENOTFOUND');
+      throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
     };
     await expect(readCertificate('gone.example.com', { resolve })).rejects.toThrow(/DNS/);
 
