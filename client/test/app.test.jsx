@@ -22,11 +22,12 @@ const item = {
   status: 'due',
   renewals: [],
 };
-const listOf = (items) => ({
+const listOf = (items, more) => ({
   items,
   counts: { all: items.length, expired: 0, due: items.length, ok: 0 },
   page: 1,
   pageCount: 1,
+  ...more,
 });
 const failure = (status, message, fields) => ({ status, body: { error: { message, fields } } });
 
@@ -110,6 +111,71 @@ describe('the list', () => {
   });
 });
 
+describe('pages of the list', () => {
+  const pages = () => screen.queryByRole('navigation', { name: 'Pages' });
+
+  it('hides the page controls when everything fits on one page', async () => {
+    open('/', { ...signedIn, 'GET /items?': listOf([item]) });
+    expect(await screen.findByText('12 days left')).toBeVisible();
+    expect(pages()).not.toBeInTheDocument();
+  });
+
+  it('shows where you are, and cannot go back from the first page', async () => {
+    open('/', { ...signedIn, 'GET /items?': listOf([item], { pageCount: 3 }) });
+    const nav = await screen.findByRole('navigation', { name: 'Pages' });
+    expect(nav).toHaveTextContent('Page 1 of 3');
+    expect(within(nav).getByRole('button', { name: 'Previous' })).toBeDisabled();
+    expect(within(nav).getByRole('button', { name: 'Next' })).toBeEnabled();
+  });
+
+  it('cannot go forward from the last page', async () => {
+    open('/?page=3', {
+      ...signedIn,
+      'GET /items?page=3': listOf([item], { page: 3, pageCount: 3 }),
+    });
+    const nav = await screen.findByRole('navigation', { name: 'Pages' });
+    expect(nav).toHaveTextContent('Page 3 of 3');
+    expect(within(nav).getByRole('button', { name: 'Next' })).toBeDisabled();
+    expect(within(nav).getByRole('button', { name: 'Previous' })).toBeEnabled();
+  });
+
+  it('requests the next page', async () => {
+    const { user, urls } = open('/', {
+      ...signedIn,
+      'GET /items?': listOf([item], { pageCount: 3 }),
+      'GET /items?page=2': listOf([item], { page: 2, pageCount: 3 }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Page 2 of 3')).toBeVisible();
+    expect(urls()).toContain('/api/items?page=2');
+  });
+
+  it('requests the previous page', async () => {
+    const { user, urls } = open('/?page=2', {
+      ...signedIn,
+      'GET /items?page=2': listOf([item], { page: 2, pageCount: 3 }),
+      'GET /items?page=1': listOf([item], { page: 1, pageCount: 3 }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('Page 1 of 3')).toBeVisible();
+    expect(urls()).toContain('/api/items?page=1');
+  });
+
+  it('starts again from the first page when a filter changes', async () => {
+    const { user, urls } = open('/?page=2', {
+      ...signedIn,
+      'GET /items?page=2': listOf([item], { page: 2, pageCount: 3 }),
+      'GET /items?status=expired': listOf([]),
+      'GET /items?status=expired&type=domain': listOf([]),
+    });
+    await user.click(await screen.findByRole('button', { name: /Expired/ }));
+    expect(await screen.findByText('Nothing matches these filters.')).toBeVisible();
+    await user.selectOptions(screen.getByLabelText('Type'), 'domain');
+    await waitFor(() => expect(urls()).toContain('/api/items?status=expired&type=domain'));
+    expect(urls().filter((url) => url.includes('page='))).toEqual(['/api/items?page=2']);
+  });
+});
+
 describe('an item', () => {
   const lookup = (certificate) => ({
     certificate: { hostname: item.hostname, issuer: 'Test CA', trusted: true, ...certificate },
@@ -139,6 +205,34 @@ describe('an item', () => {
     });
     await user.click(await screen.findByRole('button', { name: 'Check live certificate' }));
     expect(await screen.findByText(/may not be deployed/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Use this date' })).not.toBeInTheDocument();
+  });
+
+  it('says why the live certificate could not be read', async () => {
+    const { user } = open('/items/i1', {
+      ...signedIn,
+      'GET /items/i1': { item },
+      'POST /certificates/lookups': failure(502, 'api.example.com could not be found in DNS.'),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Check live certificate' }));
+    const problem = await screen.findByRole('alert');
+    expect(problem).toHaveTextContent('api.example.com could not be found in DNS.');
+    expect(screen.getByRole('status')).toContainElement(problem);
+    expect(screen.queryByRole('button', { name: 'Use this date' })).not.toBeInTheDocument();
+  });
+
+  it('shows the problem with the hostname rather than the generic form message', async () => {
+    const { user } = open('/items/i1', {
+      ...signedIn,
+      'GET /items/i1': { item },
+      'POST /certificates/lookups': failure(400, 'Some fields need attention.', {
+        hostname: 'Only hosts on the public internet can be checked.',
+      }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Check live certificate' }));
+    const problem = await screen.findByRole('alert');
+    expect(problem).toHaveTextContent('Only hosts on the public internet can be checked.');
+    expect(problem).not.toHaveTextContent('Some fields need attention.');
     expect(screen.queryByRole('button', { name: 'Use this date' })).not.toBeInTheDocument();
   });
 
